@@ -18,14 +18,23 @@ RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 # to prevent startup latency and container freezes on Render
 RUN python -c "import matplotlib.font_manager; import shap"
 
-# Copy source code and models
-COPY backend /app/backend
-COPY ml /app/ml
-COPY data /app/data
+# Copy source code and create non-root user (least privilege)
+RUN groupadd -g 10001 appgroup && \
+    useradd -u 10001 -g appgroup -s /sbin/nologin -M appuser
+
+COPY --chown=appuser:appgroup backend /app/backend
+COPY --chown=appuser:appgroup ml /app/ml
+COPY --chown=appuser:appgroup data /app/data
 
 ENV PYTHONPATH=/app \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+USER appuser
 
 EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)" || exit 1
 
 CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 2 --log-level info"]

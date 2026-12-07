@@ -20,6 +20,7 @@ import api, {
   logAccessEventApi,
   simulateFleetStream,
   getOpsAlerts,
+  dispatchWorkOrder,
 } from '../api.js';
 
 test('API_BASE_URL defaults to localhost:8000 without trailing slash', () => {
@@ -77,6 +78,7 @@ test('getHistory and getWorkOrders serialize optional filters cleanly', async ()
     await logAccessEventApi('dashboard', 'Admin');
     await simulateFleetStream({ scenario: 'thermal', steps: 3, runtime: 'onnx' });
     await getOpsAlerts(25, 'critical', 'firing');
+    await dispatchWorkOrder({ asset_id: 'CNC-MILL-01', failure_mode: 'Thermal' }, 'wo-fixed-key');
 
     assert.equal(urls[0].url, '/history?limit=15&asset_id=CNC-MILL-01');
     assert.equal(urls[1].url, '/fleet/summary?limit=200');
@@ -100,6 +102,25 @@ test('getHistory and getWorkOrders serialize optional filters cleanly', async ()
     assert.equal(urls[14].method, 'post');
     assert.equal(urls[14].url, '/fleet/simulate-stream?scenario=thermal&steps=3&runtime=onnx');
     assert.equal(urls[15].url, '/ops/alerts?limit=25&severity=critical&status=firing');
+    assert.equal(urls[16].method, 'post');
+    assert.equal(urls[16].url, '/maintenance/dispatch-work-order');
+  } finally {
+    api.defaults.adapter = origAdapter;
+  }
+});
+
+test('dispatchWorkOrder injects X-Idempotency-Key header automatically', async () => {
+  const seenKeys = [];
+  const origAdapter = api.defaults.adapter;
+  api.defaults.adapter = async (config) => {
+    seenKeys.push(config.headers['X-Idempotency-Key']);
+    return { data: { work_order_id: 'WO-1' }, status: 200, statusText: 'OK', headers: {}, config };
+  };
+  try {
+    await dispatchWorkOrder({ asset_id: 'CNC-01' });
+    await dispatchWorkOrder({ asset_id: 'CNC-01' }, 'wo-explicit-key');
+    assert.ok(seenKeys[0] && seenKeys[0].startsWith('wo-'));
+    assert.equal(seenKeys[1], 'wo-explicit-key');
   } finally {
     api.defaults.adapter = origAdapter;
   }

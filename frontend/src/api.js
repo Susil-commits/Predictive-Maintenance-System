@@ -153,8 +153,15 @@ export const simulateDerate = async (payload) => {
   return response.data;
 };
 
-export const dispatchWorkOrder = async (payload) => {
-  const response = await api.post('/maintenance/dispatch-work-order', payload);
+export const dispatchWorkOrder = async (payload, idempotencyKey = null) => {
+  const key =
+    idempotencyKey ||
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `wo-${crypto.randomUUID()}`
+      : `wo-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`);
+  const response = await api.post('/maintenance/dispatch-work-order', payload, {
+    headers: { 'X-Idempotency-Key': key },
+  });
   return response.data;
 };
 

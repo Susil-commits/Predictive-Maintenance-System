@@ -60,7 +60,7 @@ class EnterpriseSecurityHeadersMiddleware(BaseHTTPMiddleware):
             "style-src 'self' 'unsafe-inline' https:; "
             "img-src 'self' data: https:; "
             "font-src 'self' https: data:; "
-            "connect-src 'self' https:; "
+            "connect-src 'self' https: ws: wss:; "
             "frame-ancestors 'none';"
         )
         response.headers["Content-Security-Policy"] = csp_policy
