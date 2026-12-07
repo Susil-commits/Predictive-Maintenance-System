@@ -1,7 +1,7 @@
 # Predictive Maintenance System (PMS)
 
 [![PMS CI Pipeline](https://github.com/Susil-commits/Predictive-Maintenance-System/actions/workflows/ci.yml/badge.svg)](https://github.com/Susil-commits/Predictive-Maintenance-System/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/Tests-123%20Passing%20%7C%20Backend%20%2B%20Frontend-brightgreen.svg)](backend/tests/)
+[![Tests](https://img.shields.io/badge/Tests-129%20Passing%20%7C%20Backend%20%2B%20Frontend-brightgreen.svg)](backend/tests/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-21%C2%B5s%20Latency-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai)
 [![MCP](https://img.shields.io/badge/MCP-JSON--RPC%202.0-8A2BE2)](backend/mcp_server.py)
@@ -247,13 +247,13 @@ cd frontend && npm install && npm run dev
 
 Run quality & test gates locally:
 ```bash
-# Backend checks (114 tests + lint/format/types)
+# Backend checks (119 tests + lint/format/types)
 ruff check backend ml harness
 black --check backend ml harness
 pyright --level warning
 pytest backend/tests/ -v --cov=backend --cov-report=term-missing
 
-# Frontend checks (zero-warning oxlint + 9 API/component tests + Vite build)
+# Frontend checks (zero-warning oxlint + 10 API/component tests + Vite build)
 cd frontend && npm run lint && npm test && npm run build
 ```
 

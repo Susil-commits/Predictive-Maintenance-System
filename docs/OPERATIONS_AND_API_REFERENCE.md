@@ -100,10 +100,10 @@ Starting `docker-compose up -d` mounts:
 
 When `REDIS_URL` is configured (e.g., `redis://redis:6379/0`), multi-worker processes coordinate safely across:
 1. **Rate Limiting**: `backend/limiter.py` passes `REDIS_URL` to SlowAPI so request quotas span all API workers.
-2. **Idempotency Fast Cache**: `backend/security/idempotency.py` checks in-memory cache $\rightarrow$ Redis (`pms:idem:<key>`) $\rightarrow$ SQL database.
-3. **Distributed Leader Lock**: `acquire_distributed_lock` uses Redis `SET ... NX EX` with fallback `threading.Lock` when offline.
+2. **Idempotency Execution Lock & Bounded Cache**: `IdempotencyManager.acquire_key_lock` serializes concurrent retries via local mutex + `redis_mutex` (`pms:idem:lock:<key>`), checks bounded cache (`max_entries=10000`) $\rightarrow$ Redis (`pms:idem:<key>`) $\rightarrow$ SQL database.
+3. **Distributed Leader & Audit Chain Mutexes**: `acquire_distributed_lock` guards startup DDL (`pms:lock:init_db`) and scheduled drift ticks; `redis_mutex` (`pms:audit:chain_lock`) + DB tail syncing serialize `audit_events` writes cleanly across workers.
 4. **Drift Cache Coherency**: `/drift-status` caches payloads in Redis (`pms:drift:*`) and clears prefixes on `/drift-status/reset`.
-5. **Canary State & WebSocket Fan-Out**: `CanaryManager` syncs rollout traffic state via Redis, and `TelemetryBroadcaster` fans out events on channel `pms:telemetry:stream`.
+5. **Canary State & WebSocket Fan-Out**: `CanaryManager` compares `updated_at` timestamps across local and Redis snapshots (`pms:canary:state`), and `TelemetryBroadcaster` fans out events on channel `pms:telemetry:stream`.
 
 ---
 
