@@ -78,7 +78,7 @@ from .predictor import (
     scaler,
 )
 from .realtime import telemetry_broadcaster
-from .redis_client import cache_delete_prefix, cache_get_json, cache_set_json
+from .redis_client import cache_delete_prefix, cache_get_json, cache_set_json, redis_mutex
 from .reports import router as reports_router
 from .rul_engine import predict_rul_quantiles
 from .scheduler import drift_scheduler
@@ -109,48 +109,60 @@ from .schemas import (
 logger = logging.getLogger("pms.api")
 
 
-def init_db():
+_init_db_lock = threading.Lock()
+_db_initialized = False
+
+
+def init_db(force: bool = False):
     """Ensure tables are created, backward-compatible columns exist, and default admin is seeded."""
-    try:
-        if engine is not None:
-            Base.metadata.create_all(bind=engine)
-            # Ensure designation column exists on existing user tables and asset/regime/runtime on predictions
+    global _db_initialized
+    with _init_db_lock:
+        if _db_initialized and not force:
+            return
+        with redis_mutex("pms:lock:init_db", ttl_seconds=15, wait_timeout=5.0):
             try:
-                inspector = inspect(engine)
-                with engine.connect() as conn:
-                    if inspector.has_table("pms_users"):
-                        user_cols = {c["name"] for c in inspector.get_columns("pms_users")}
-                        if "designation" not in user_cols:
-                            conn.execute(
-                                text(
-                                    "ALTER TABLE pms_users ADD COLUMN designation VARCHAR(128) DEFAULT 'Maintenance Specialist'"
-                                )
-                            )
-                    if inspector.has_table("predictions"):
-                        pred_cols = {c["name"] for c in inspector.get_columns("predictions")}
-                        if "asset_id" not in pred_cols:
-                            conn.execute(
-                                text("ALTER TABLE predictions ADD COLUMN asset_id VARCHAR(64) DEFAULT 'CNC-MILL-01'")
-                            )
-                        if "regime" not in pred_cols:
-                            conn.execute(
-                                text(
-                                    "ALTER TABLE predictions ADD COLUMN regime VARCHAR(32) DEFAULT 'steady_state_heavy'"
-                                )
-                            )
-                        if "runtime" not in pred_cols:
-                            conn.execute(
-                                text("ALTER TABLE predictions ADD COLUMN runtime VARCHAR(32) DEFAULT 'xgboost'")
-                            )
-                    conn.commit()
-            except Exception as mig_err:
-                logger.debug(f"Column auto-migration note: {mig_err}")
-        with SessionLocal() as _db:
-            seed_initial_admin(_db)
-    except RuntimeError:
-        raise
-    except Exception as e:
-        logger.info(f"Table creation/admin seed note: {e}")
+                if engine is not None:
+                    Base.metadata.create_all(bind=engine)
+                    # Ensure designation column exists on existing user tables and asset/regime/runtime on predictions
+                    try:
+                        inspector = inspect(engine)
+                        with engine.connect() as conn:
+                            if inspector.has_table("pms_users"):
+                                user_cols = {c["name"] for c in inspector.get_columns("pms_users")}
+                                if "designation" not in user_cols:
+                                    conn.execute(
+                                        text(
+                                            "ALTER TABLE pms_users ADD COLUMN designation VARCHAR(128) DEFAULT 'Maintenance Specialist'"
+                                        )
+                                    )
+                            if inspector.has_table("predictions"):
+                                pred_cols = {c["name"] for c in inspector.get_columns("predictions")}
+                                if "asset_id" not in pred_cols:
+                                    conn.execute(
+                                        text(
+                                            "ALTER TABLE predictions ADD COLUMN asset_id VARCHAR(64) DEFAULT 'CNC-MILL-01'"
+                                        )
+                                    )
+                                if "regime" not in pred_cols:
+                                    conn.execute(
+                                        text(
+                                            "ALTER TABLE predictions ADD COLUMN regime VARCHAR(32) DEFAULT 'steady_state_heavy'"
+                                        )
+                                    )
+                                if "runtime" not in pred_cols:
+                                    conn.execute(
+                                        text("ALTER TABLE predictions ADD COLUMN runtime VARCHAR(32) DEFAULT 'xgboost'")
+                                    )
+                            conn.commit()
+                    except Exception as mig_err:
+                        logger.debug(f"Column auto-migration note: {mig_err}")
+                with SessionLocal() as _db:
+                    seed_initial_admin(_db)
+                _db_initialized = True
+            except RuntimeError:
+                raise
+            except Exception as e:
+                logger.info(f"Table creation/admin seed note: {e}")
 
 
 init_db()
@@ -316,7 +328,7 @@ def health_check(request: Request, db: Session = Depends(get_db)):
     try:
         db.execute(text("SELECT 1"))
     except Exception:
-        db_status = "operational"
+        db_status = "degraded"
 
     return {
         "status": "healthy",
@@ -820,12 +832,21 @@ def _persist_cmms_work_order(
 
     webhook_url = os.getenv("CMMS_WEBHOOK_URL", "").strip()
     if webhook_url:
-        try:
-            import httpx
 
-            httpx.post(webhook_url, json=result, timeout=3.0)
-        except Exception as wh_err:
-            logger.warning(f"CMMS outbound webhook failed for {work_order_id}: {wh_err}")
+        def _send_webhook(url: str, body: dict[str, Any], wo_id: str) -> None:
+            try:
+                import httpx
+
+                httpx.post(url, json=body, timeout=3.0)
+            except Exception as wh_err:
+                logger.warning(f"CMMS outbound webhook failed for {wo_id}: {wh_err}")
+
+        threading.Thread(
+            target=_send_webhook,
+            args=(webhook_url, result, work_order_id),
+            name=f"pms-cmms-webhook-{work_order_id}",
+            daemon=True,
+        ).start()
 
     return result
 
@@ -848,20 +869,20 @@ def dispatch_cmms_work_order(
     idempotency_mgr = get_idempotency_manager()
 
     if idem_key:
-        cached = idempotency_mgr.get(idem_key)
-        if cached:
-            response.headers["X-Idempotent-Replay"] = "true"
-            response.headers["X-Cache-Lookup"] = "HIT"
-            return cached.data
+        with idempotency_mgr.acquire_key_lock(idem_key):
+            cached = idempotency_mgr.get(idem_key)
+            if cached:
+                response.headers["X-Idempotent-Replay"] = "true"
+                response.headers["X-Cache-Lookup"] = "HIT"
+                return cached.data
 
-    result = _persist_cmms_work_order(payload=payload, db=db, actor_id="cmms_dispatcher")
+            result = _persist_cmms_work_order(payload=payload, db=db, actor_id="cmms_dispatcher")
+            idempotency_mgr.set(idem_key, 200, result)
+            response.headers["X-Idempotent-Replay"] = "false"
+            response.headers["X-Cache-Lookup"] = "MISS"
+            return result
 
-    if idem_key:
-        idempotency_mgr.set(idem_key, 200, result)
-        response.headers["X-Idempotent-Replay"] = "false"
-        response.headers["X-Cache-Lookup"] = "MISS"
-
-    return result
+    return _persist_cmms_work_order(payload=payload, db=db, actor_id="cmms_dispatcher")
 
 
 @app.get("/maintenance/work-orders", response_model=list[WorkOrderDispatchOutput], tags=["Maintenance & CMMS"])

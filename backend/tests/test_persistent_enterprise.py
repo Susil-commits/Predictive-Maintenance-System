@@ -6,6 +6,7 @@ Tests for Track 3 Persistent Enterprise Storage:
 """
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 
@@ -97,3 +98,59 @@ def test_audit_logger_persists_and_hydrates_hash_chain():
     assert any(item["details"].get("marker") == marker for item in recent)
     is_valid, err = reloaded.verify_chain()
     assert is_valid is True, f"Persisted audit chain failed verification: {err}"
+
+
+def test_multi_worker_audit_loggers_maintain_unbroken_chain():
+    """Simulates two independent workers appending to audit_events without PK collisions or chain breaks."""
+    worker_a = AuditLogger(persist_to_db=True)
+    worker_b = AuditLogger(persist_to_db=True)
+    tag = uuid.uuid4().hex[:8]
+
+    ev_a = worker_a.record_event(event_type="WORKER_TEST", actor_id="worker_a", details={"tag": f"a-{tag}"})
+    ev_b = worker_b.record_event(event_type="WORKER_TEST", actor_id="worker_b", details={"tag": f"b-{tag}"})
+    ev_a2 = worker_a.record_event(event_type="WORKER_TEST", actor_id="worker_a", details={"tag": f"a2-{tag}"})
+
+    assert ev_b.index > ev_a.index
+    assert ev_a2.index > ev_b.index
+    # Worker B sees events written later by Worker A
+    recent_from_b = worker_b.get_recent_events(limit=10)
+    tags_seen = {item["details"].get("tag") for item in recent_from_b}
+    assert {f"a-{tag}", f"b-{tag}", f"a2-{tag}"}.issubset(tags_seen)
+
+    is_valid, err = worker_b.verify_chain()
+    assert is_valid is True, f"Multi-worker audit chain broken: {err}"
+
+
+def test_concurrent_work_order_dispatch_idempotency():
+    """Ensures concurrent POST /maintenance/dispatch-work-order requests with the same key create once."""
+    idem_key = f"CONC-IDEM-{uuid.uuid4().hex}"
+    payload = {
+        "asset_id": "CNC-RACE-01",
+        "line_id": "Line 2",
+        "plant_location": "Plant 1",
+        "failure_mode": "Thermal",
+        "priority": "HIGH",
+    }
+
+    def _submit():
+        return client.post(
+            "/maintenance/dispatch-work-order",
+            json=payload,
+            headers={"X-Idempotency-Key": idem_key},
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(pool.map(lambda _: _submit(), range(4)))
+
+    assert all(r.status_code == 200 for r in responses)
+    wo_ids = {r.json()["work_order_id"] for r in responses}
+    assert len(wo_ids) == 1
+
+
+def test_idempotency_manager_bounded_capacity():
+    """Ensures in-memory idempotency cache evicts oldest entries when max_entries is exceeded."""
+    mgr = IdempotencyManager(default_ttl_seconds=300, persist_to_db=False, max_entries=3)
+    for i in range(5):
+        mgr.set(f"bounded-key-{i}", 200, {"i": i})
+    assert len(mgr._store) <= 3
+    assert mgr.get("bounded-key-4") is not None

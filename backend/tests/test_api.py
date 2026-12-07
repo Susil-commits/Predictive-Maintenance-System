@@ -931,3 +931,21 @@ def test_cmms_work_order_idempotency():
     # Must return exact same work_order_id without duplicating CMMS orders
     assert data_1["work_order_id"] == data_2["work_order_id"]
     assert data_1["dispatched_at"] == data_2["dispatched_at"]
+
+
+def test_health_reports_degraded_db_and_ws_csp_header():
+    from backend.database import get_db
+
+    class _BrokenDB:
+        def execute(self, *_args, **_kwargs):
+            raise RuntimeError("DB offline")
+
+    app.dependency_overrides[get_db] = lambda: _BrokenDB()
+    try:
+        res = client.get("/health")
+        assert res.status_code == 200
+        assert res.json()["database"] == "degraded"
+        csp = res.headers.get("Content-Security-Policy", "")
+        assert "ws:" in csp and "wss:" in csp
+    finally:
+        app.dependency_overrides.pop(get_db, None)
