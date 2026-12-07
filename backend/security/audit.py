@@ -21,6 +21,8 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.redis_client import redis_mutex
+
 logger = logging.getLogger("pms.security.audit")
 
 GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -95,10 +97,31 @@ class AuditLogger:
         except Exception as err:
             logger.debug(f"[AuditLog] DB hydration skipped/deferred: {err}")
 
-    def _persist_event(self, event: AuditEvent) -> None:
+    def _sync_tail_from_db(self) -> None:
+        """Synchronizes next_index and last_hash with the latest persisted DB event across workers."""
         if not self._persist_to_db:
             return
         try:
+            from backend.database import SessionLocal
+            from backend.models import AuditEventRecord
+
+            with SessionLocal() as db:
+                tail = db.query(AuditEventRecord).order_by(AuditEventRecord.event_index.desc()).first()
+                if tail is not None:
+                    tail_ev = self._row_to_event(tail)
+                    self._last_hash = tail_ev.event_hash
+                    self._next_index = tail_ev.index + 1
+                    self._db_hydrated = True
+        except Exception as err:
+            logger.debug(f"[AuditLog] Tail sync skipped/deferred: {err}")
+
+    def _persist_event(self, event: AuditEvent) -> bool:
+        """Persists event to DB. Returns False if a concurrent primary-key collision occurred (retryable)."""
+        if not self._persist_to_db:
+            return True
+        try:
+            from sqlalchemy.exc import IntegrityError
+
             from backend.database import SessionLocal
             from backend.models import AuditEventRecord
 
@@ -115,9 +138,15 @@ class AuditLogger:
                     event_hash=event.event_hash,
                 )
                 db.add(record)
-                db.commit()
+                try:
+                    db.commit()
+                    return True
+                except IntegrityError:
+                    db.rollback()
+                    return False
         except Exception as err:
             logger.warning(f"[AuditLog] Failed to persist event idx={event.index} to DB: {err}")
+            return True
 
     def record_event(
         self,
@@ -128,38 +157,56 @@ class AuditLogger:
         status: str = "SUCCESS",
     ) -> AuditEvent:
         """Appends a new cryptographically signed and chained event to the audit log."""
+        details_dict = details or {}
         with self._lock:
-            self._hydrate_from_db()
-            index = self._next_index
-            self._next_index += 1
-            now = time.time()
-            details_dict = details or {}
+            with redis_mutex("pms:audit:chain_lock", ttl_seconds=5, wait_timeout=3.0):
+                self._hydrate_from_db()
+                event: Optional[AuditEvent] = None
+                for _attempt in range(4):
+                    self._sync_tail_from_db()
+                    index = self._next_index
+                    now = time.time()
+                    candidate = AuditEvent(
+                        index=index,
+                        timestamp=now,
+                        event_type=event_type,
+                        actor_id=actor_id,
+                        tenant_id=tenant_id,
+                        details=details_dict,
+                        status=status,
+                        prev_hash=self._last_hash,
+                    )
+                    candidate.event_hash = candidate.calculate_hash()
+                    if self._persist_event(candidate):
+                        event = candidate
+                        break
 
-            event = AuditEvent(
-                index=index,
-                timestamp=now,
-                event_type=event_type,
-                actor_id=actor_id,
-                tenant_id=tenant_id,
-                details=details_dict,
-                status=status,
-                prev_hash=self._last_hash,
-            )
-            event.event_hash = event.calculate_hash()
+                if event is None:
+                    index = self._next_index
+                    event = AuditEvent(
+                        index=index,
+                        timestamp=time.time(),
+                        event_type=event_type,
+                        actor_id=actor_id,
+                        tenant_id=tenant_id,
+                        details=details_dict,
+                        status=status,
+                        prev_hash=self._last_hash,
+                    )
+                    event.event_hash = event.calculate_hash()
 
-            self._events.append(event)
-            self._last_hash = event.event_hash
+                self._next_index = event.index + 1
+                self._events.append(event)
+                self._last_hash = event.event_hash
 
-            if len(self._events) > self._max_buffer_size:
-                self._events.pop(0)
+                if len(self._events) > self._max_buffer_size:
+                    self._events.pop(0)
 
-            self._persist_event(event)
-
-            logger.info(
-                f"[AuditLog:idx={event.index}] type={event.event_type} actor={event.actor_id} "
-                f"status={event.status} hash={event.event_hash[:12]}..."
-            )
-            return event
+                logger.info(
+                    f"[AuditLog:idx={event.index}] type={event.event_type} actor={event.actor_id} "
+                    f"status={event.status} hash={event.event_hash[:12]}..."
+                )
+                return event
 
     def verify_chain(self) -> Tuple[bool, Optional[str]]:
         """
@@ -201,6 +248,19 @@ class AuditLogger:
     def get_recent_events(self, limit: int = 50) -> List[Dict[str, Any]]:
         """Returns recent audit events formatted as dictionaries for administrative inspection."""
         with self._lock:
+            if self._persist_to_db:
+                try:
+                    from backend.database import SessionLocal
+                    from backend.models import AuditEventRecord
+
+                    with SessionLocal() as db:
+                        rows = (
+                            db.query(AuditEventRecord).order_by(AuditEventRecord.event_index.desc()).limit(limit).all()
+                        )
+                        if rows:
+                            return [asdict(self._row_to_event(r)) for r in rows]
+                except Exception as err:
+                    logger.debug(f"[AuditLog] Falling back to in-memory buffer for get_recent_events: {err}")
             self._hydrate_from_db()
             return [asdict(e) for e in reversed(self._events[-limit:])]
 

@@ -25,6 +25,7 @@ from backend.redis_client import (
     cache_get_json,
     cache_set_json,
     get_redis_storage_uri,
+    redis_mutex,
     set_redis_client_for_testing,
 )
 
@@ -156,6 +157,7 @@ def test_canary_manager_syncs_state_via_redis():
         worker_a.canary_version = "v99-candidate"
         worker_a.evaluated_requests = 12
         worker_a.remaining_requests = 38
+        worker_a.updated_at = 100.0
         worker_a._sync_to_redis()
 
         # Sibling worker B (standby locally) reads active state from Redis
@@ -164,6 +166,29 @@ def test_canary_manager_syncs_state_via_redis():
         assert status_b["is_active"] is True
         assert status_b["canary_version"] == "v99-candidate"
         assert status_b["evaluated_requests"] == 12
+
+        # Promotion in Worker B with newer updated_at overrides Worker A's stale active state
+        worker_b.is_active = False
+        worker_b.auto_switch_completed = True
+        worker_b.primary_version = "v99-candidate"
+        worker_b.updated_at = 200.0
+        worker_b._sync_to_redis()
+
+        status_a_after = worker_a.get_status()
+        assert status_a_after["is_active"] is False
+        assert status_a_after["auto_switch_completed"] is True
+    finally:
+        set_redis_client_for_testing(None)
+
+
+def test_redis_mutex_acquires_and_releases_token():
+    """Verifies redis_mutex acquires and cleans up its lock key on exit."""
+    fake = _FakeRedis()
+    set_redis_client_for_testing(fake)
+    try:
+        with redis_mutex("pms:test:mutex", ttl_seconds=5, wait_timeout=0.2):
+            assert "pms:test:mutex" in fake.kv
+        assert "pms:test:mutex" not in fake.kv
     finally:
         set_redis_client_for_testing(None)
 

@@ -15,10 +15,11 @@ import json
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
-from backend.redis_client import get_redis_client
+from backend.redis_client import get_redis_client, redis_mutex
 
 logger = logging.getLogger("pms.security.idempotency")
 
@@ -34,9 +35,15 @@ class IdempotencyRecord:
 class IdempotencyManager:
     """Thread-safe, TTL-evicted idempotency store backed by optional Redis, DB, and memory."""
 
-    def __init__(self, default_ttl_seconds: int = 3600, persist_to_db: bool = False):
+    def __init__(
+        self,
+        default_ttl_seconds: int = 3600,
+        persist_to_db: bool = False,
+        max_entries: int = 10000,
+    ):
         self.default_ttl = default_ttl_seconds
         self.persist_to_db = persist_to_db
+        self.max_entries = max(1, max_entries)
         self._store: dict[str, IdempotencyRecord] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._global_lock = threading.Lock()
@@ -48,8 +55,20 @@ class IdempotencyManager:
     def _get_key_lock(self, key: str) -> threading.Lock:
         with self._global_lock:
             if key not in self._locks:
+                if len(self._locks) >= self.max_entries:
+                    stale_locks = [k for k in self._locks if k not in self._store and not self._locks[k].locked()]
+                    for stale_k in stale_locks[: max(1, len(stale_locks) // 2)]:
+                        del self._locks[stale_k]
                 self._locks[key] = threading.Lock()
             return self._locks[key]
+
+    @contextmanager
+    def acquire_key_lock(self, key: str) -> Iterator[None]:
+        """Serializes concurrent executions sharing the same idempotency key across threads and workers."""
+        key_lock = self._get_key_lock(key)
+        with key_lock:
+            with redis_mutex(f"pms:idem:lock:{key}", ttl_seconds=10, wait_timeout=3.0):
+                yield
 
     def get(self, key: str) -> Optional[IdempotencyRecord]:
         """Returns the stored record if present and not expired across memory, Redis, or DB."""
@@ -126,6 +145,12 @@ class IdempotencyManager:
             expires_at=expires_at,
         )
         with self._global_lock:
+            expired = [k for k, v in self._store.items() if now > v.expires_at]
+            for k in expired:
+                del self._store[k]
+            while len(self._store) >= self.max_entries and key not in self._store:
+                oldest_key = min(self._store, key=lambda k: self._store[k].expires_at)
+                del self._store[oldest_key]
             self._store[key] = record
 
         if self._redis_client is not None:

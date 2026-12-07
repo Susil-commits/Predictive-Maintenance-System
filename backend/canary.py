@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import threading
+import time
 from typing import Any
 
 import joblib
@@ -43,6 +44,7 @@ class CanaryManager:
         self.side_by_side_logs: list[dict[str, Any]] = []
         self.ready_for_promotion: bool = False
         self.auto_switch_completed: bool = False
+        self.updated_at: float = 0.0
 
     def start_canary(
         self,
@@ -79,7 +81,11 @@ class CanaryManager:
                 with open(INFO_PATH, "r") as f:
                     meta = json.load(f)
                     version = candidate_version or meta.get("version", "candidate")
-                    threshold = candidate_threshold or float(meta.get("decision_threshold", 0.22))
+                    threshold = (
+                        candidate_threshold
+                        if candidate_threshold is not None
+                        else float(meta.get("decision_threshold", 0.22))
+                    )
             except Exception:
                 pass
 
@@ -96,6 +102,7 @@ class CanaryManager:
             self.side_by_side_logs.clear()
             self.ready_for_promotion = False
             self.auto_switch_completed = False
+            self.updated_at = time.time()
 
         logger.info(
             f"[CANARY ACTIVATED] Starting 50-request shadow evaluation for Candidate ({self.canary_version}) "
@@ -117,6 +124,7 @@ class CanaryManager:
             "agreement_rate": rate,
             "ready_for_promotion": self.ready_for_promotion,
             "auto_switch_completed": self.auto_switch_completed,
+            "updated_at": self.updated_at,
             "recent_evaluations": self.side_by_side_logs[-10:],
         }
 
@@ -181,6 +189,7 @@ class CanaryManager:
 
                 if self.remaining_requests == 0:
                     self.ready_for_promotion = True
+                self.updated_at = time.time()
 
             logger.info(
                 f"[CANARY EVALUATION req_id={req_id}] "
@@ -214,6 +223,7 @@ class CanaryManager:
             self.primary_version = self.canary_version
             self.is_active = False
             self.auto_switch_completed = True
+            self.updated_at = time.time()
             logger.info(
                 f"[CANARY PROMOTED] Successfully promoted {self.canary_version} to active production primary model."
             )
@@ -231,18 +241,21 @@ class CanaryManager:
         with self._lock:
             self.is_active = False
             self.canary_model = None
+            self.updated_at = time.time()
             logger.warning("[CANARY ABORTED] Canary rollout aborted. Reverting exclusively to primary model.")
             result = {"status": "ABORTED", "active_primary_version": self.primary_version}
         self._sync_to_redis()
         return result
 
     def get_status(self) -> dict[str, Any]:
-        """Returns current canary state and progress (reading shared Redis state if present)."""
+        """Returns current canary state and progress (reading fresher shared Redis state if present)."""
         remote = cache_get_json(CANARY_STATE_KEY)
         with self._lock:
             local = self._build_status_unlocked()
-            if isinstance(remote, dict) and not local["is_active"] and remote.get("is_active"):
-                return remote
+            if isinstance(remote, dict):
+                remote_ts = float(remote.get("updated_at") or 0.0)
+                if remote_ts > local["updated_at"] or (not local["is_active"] and remote.get("is_active")):
+                    return remote
             return local
 
 

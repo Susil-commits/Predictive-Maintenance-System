@@ -12,8 +12,10 @@ import json
 import logging
 import os
 import threading
+import time
 import uuid
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 logger = logging.getLogger("pms.redis")
 
@@ -120,3 +122,39 @@ def acquire_distributed_lock(lock_key: str, ttl_seconds: int = 60) -> bool:
     except Exception as err:
         logger.debug(f"Redis lock fallback for {lock_key}: {err}")
         return True
+
+
+@contextmanager
+def redis_mutex(lock_key: str, ttl_seconds: int = 5, wait_timeout: float = 2.0) -> Iterator[None]:
+    """
+    Token-guarded short critical-section mutex across worker processes via Redis SET NX EX.
+    Falls back cleanly to a local yield when Redis is unavailable.
+    """
+    client = get_redis_client()
+    if client is None:
+        yield
+        return
+
+    token = f"{os.getpid()}:{uuid.uuid4().hex[:8]}"
+    acquired = False
+    deadline = time.monotonic() + max(0.0, wait_timeout)
+    try:
+        while True:
+            try:
+                if client.set(lock_key, token, nx=True, ex=ttl_seconds):
+                    acquired = True
+                    break
+            except Exception as err:
+                logger.debug(f"Redis mutex fallback for {lock_key}: {err}")
+                break
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        yield
+    finally:
+        if acquired:
+            try:
+                if client.get(lock_key) == token:
+                    client.delete(lock_key)
+            except Exception:
+                pass
