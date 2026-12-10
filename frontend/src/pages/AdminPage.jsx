@@ -3,7 +3,7 @@ import {
   Terminal, Users, Plus, Trash2, Shield, LogOut,
   Eye, EyeOff, Check, AlertCircle, User,
   Activity, Camera, Loader2, ExternalLink, FileText,
-  Filter, Cloud, Briefcase
+  Filter, Cloud, Briefcase, BookOpen
 } from 'lucide-react';
 import {
   getUsers, addUser, deleteUser, getSession, logout,
@@ -423,7 +423,7 @@ function AdminReportsPanel({ onSelectReport, reportsVersion, onReportDeleted }) 
 
 // ── Main Admin Page ───────────────────────────────────────────────────────────
 
-export default function AdminPage({ onLogout }) {
+export default function AdminPage({ onLogout, onNavigateGuide }) {
   const session = getSession();
   const [users, setUsers]           = useState(getUsers);
   const [adminAvatar, setAdminAvatar] = useState(getAdminAvatar);
@@ -516,6 +516,17 @@ export default function AdminPage({ onLogout }) {
             <span className="status-dot" style={{ background: '#10b981', color: '#10b981' }} />
             <span>ADMIN</span>
           </div>
+          {onNavigateGuide && (
+            <button
+              type="button"
+              className="preset-btn"
+              onClick={onNavigateGuide}
+              style={{ padding: '6px 12px', gap: 6 }}
+              title="Open System Guide & Honesty Ledger"
+            >
+              <BookOpen size={13} /> Guide
+            </button>
+          )}
           <a
             href={`${API_BASE_URL}/docs`}
             target="_blank"

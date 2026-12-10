@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Terminal, Cpu, Activity, Shield, Zap, BarChart3, ArrowRight, Radio, Loader2 } from 'lucide-react';
+import { Terminal, Cpu, Activity, Shield, Zap, BarChart3, ArrowRight, Radio, Loader2, BookOpen } from 'lucide-react';
 import TelemetryPipelineFlow from '../components/TelemetryPipelineFlow';
 import { getHealth } from '../api';
 
@@ -104,13 +104,13 @@ const FEATURES = [
 ];
 
 const STATS = [
-  { val: '97.2%', label: 'Prediction Accuracy' },
-  { val: '99.4%', label: 'Detection Rate' },
-  { val: '< 50ms', label: 'Response Time' },
-  { val: '5', label: 'Telemetry Sensors' },
+  { val: '0.934', label: 'Held-Out ROC-AUC' },
+  { val: '0.026', label: 'Calibrated Brier Loss' },
+  { val: '21 µs', label: 'ONNX Edge Latency' },
+  { val: '5 + 14', label: 'Sensors + Physics/FFT' },
 ];
 
-export default function LandingPage({ onNavigateLogin }) {
+export default function LandingPage({ onNavigateLogin, onNavigateGuide }) {
   const [scrolled, setScrolled] = useState(false);
   const [serverStatus, setServerStatus] = useState('waking'); // 'waking' | 'online'
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -221,6 +221,17 @@ export default function LandingPage({ onNavigateLogin }) {
                 {serverStatus === 'online' ? 'Server online' : 'Server is awaking...'}
               </span>
             </div>
+            {onNavigateGuide && (
+              <button
+                type="button"
+                className="preset-btn"
+                onClick={onNavigateGuide}
+                style={{ padding: '7px 12px', gap: 6, fontSize: '0.78rem' }}
+                title="View transparent system guide, real vs. simulated scope, and model limits"
+              >
+                <BookOpen size={14} /> System Guide
+              </button>
+            )}
             <button className="land-signin-btn" onClick={onNavigateLogin}>
               Sign In <ArrowRight size={14} />
             </button>
@@ -277,8 +288,18 @@ export default function LandingPage({ onNavigateLogin }) {
             <button className="land-cta-primary" onClick={onNavigateLogin}>
               <Terminal size={16} /> Access System
             </button>
+            {onNavigateGuide && (
+              <button
+                type="button"
+                className="preset-btn"
+                onClick={onNavigateGuide}
+                style={{ padding: '12px 18px', gap: 8, fontSize: '0.88rem', borderRadius: 10 }}
+              >
+                <BookOpen size={16} /> See What It Actually Is
+              </button>
+            )}
             <div className="land-cta-hint">
-              Authorised personnel only
+              UCI AI4I Benchmark · Honest Calibration &amp; Limits
             </div>
           </div>
 

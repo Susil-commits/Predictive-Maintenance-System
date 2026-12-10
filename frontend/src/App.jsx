@@ -5,16 +5,20 @@
  * No external router library needed (simple state machine).
  */
 import React, { useState, useEffect } from 'react';
-import LandingPage  from './pages/LandingPage';
-import LoginPage    from './pages/LoginPage';
-import AdminPage    from './pages/AdminPage';
+import LandingPage   from './pages/LandingPage';
+import GuidePage     from './pages/GuidePage';
+import LoginPage     from './pages/LoginPage';
+import AdminPage     from './pages/AdminPage';
 import DashboardPage from './pages/DashboardPage';
 import { getSession, isLoggedIn } from './auth';
 
 /**
- * Pages: 'landing' | 'login' | 'admin' | 'dashboard'
+ * Pages: 'landing' | 'guide' | 'login' | 'admin' | 'dashboard'
  */
 function resolveInitialPage() {
+  if (typeof window !== 'undefined' && window.location.hash === '#guide') {
+    return 'guide';
+  }
   if (!isLoggedIn()) return 'landing';
   const session = getSession();
   return session?.role === 'admin' ? 'admin' : 'dashboard';
@@ -27,7 +31,9 @@ export default function App() {
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash;
-      if (hash === '#login') {
+      if (hash === '#guide') {
+        setPage('guide');
+      } else if (hash === '#login') {
         setPage('login');
       } else if (hash === '#admin') {
         if (isLoggedIn() && getSession()?.role === 'admin') setPage('admin');
@@ -61,6 +67,13 @@ export default function App() {
   };
 
   switch (page) {
+    case 'guide':
+      return (
+        <GuidePage
+          onBack={() => goTo(resolveInitialPage() === 'guide' ? (isLoggedIn() ? (getSession()?.role === 'admin' ? 'admin' : 'dashboard') : 'landing') : resolveInitialPage())}
+          onNavigateAuth={() => goTo(isLoggedIn() ? (getSession()?.role === 'admin' ? 'admin' : 'dashboard') : 'login')}
+        />
+      );
     case 'login':
       return (
         <LoginPage
@@ -70,16 +83,16 @@ export default function App() {
       );
     case 'admin':
       return (
-        <AdminPage onLogout={handleLogout} />
+        <AdminPage onLogout={handleLogout} onNavigateGuide={() => goTo('guide')} />
       );
     case 'dashboard':
       return (
-        <DashboardPage onLogout={handleLogout} />
+        <DashboardPage onLogout={handleLogout} onNavigateGuide={() => goTo('guide')} />
       );
     case 'landing':
     default:
       return (
-        <LandingPage onNavigateLogin={() => goTo('login')} />
+        <LandingPage onNavigateLogin={() => goTo('login')} onNavigateGuide={() => goTo('guide')} />
       );
   }
 }

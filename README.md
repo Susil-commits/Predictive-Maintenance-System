@@ -1,7 +1,7 @@
 # Predictive Maintenance System (PMS)
 
 [![PMS CI Pipeline](https://github.com/Susil-commits/Predictive-Maintenance-System/actions/workflows/ci.yml/badge.svg)](https://github.com/Susil-commits/Predictive-Maintenance-System/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/Tests-129%20Passing%20%7C%20Backend%20%2B%20Frontend-brightgreen.svg)](backend/tests/)
+[![Tests](https://img.shields.io/badge/Tests-130%20Passing%20%7C%20Backend%20%2B%20Frontend-brightgreen.svg)](backend/tests/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-21%C2%B5s%20Latency-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai)
 [![MCP](https://img.shields.io/badge/MCP-JSON--RPC%202.0-8A2BE2)](backend/mcp_server.py)
@@ -253,7 +253,7 @@ black --check backend ml harness
 pyright --level warning
 pytest backend/tests/ -v --cov=backend --cov-report=term-missing
 
-# Frontend checks (zero-warning oxlint + 10 API/component tests + Vite build)
+# Frontend checks (zero-warning oxlint + 11 API/component tests + Vite build)
 cd frontend && npm run lint && npm test && npm run build
 ```
 
@@ -261,6 +261,8 @@ cd frontend && npm run lint && npm test && npm run build
 
 ## 📖 Deep Documentation & References
 
+- 🧭 **[Plain-English System Guide](docs/SYSTEM_GUIDE.md)** *(Start Here)*: Plain-technical walkthrough of what PMS is, every UI/API surface (`/#guide` included), request lifecycle, and exact file map.
+- 🔍 **[Honest Engineering & Limitations Ledger](docs/HONESTY_AND_LIMITATIONS.md)**: Explicit breakdown of what runs in real code today vs. what is simulated/scoped, plus empirical model limitations (`TWF` data scarcity, `HDF` creep sensitivity, false-positive rate).
 - 📘 **[Operations, API & Runbook Reference](docs/OPERATIONS_AND_API_REFERENCE.md)**: Complete REST/WebSocket endpoint matrix, Prometheus alert rules, Alertmanager webhook bridge, Grafana provisioning, Redis coordination, and CI PostgreSQL/Redis parity.
 - 🎨 **[Frontend Architecture & Testing Guide](frontend/README.md)**: React 19 + Vite 6 component map, `oxlint --deny-warnings`, `node:test`, and `Vitest` + Testing Library guide.
 - 🎯 **[Boardroom Strategy, Forensic Audit & Agent Plan](docs/BOARDROOM_STRATEGY_AND_AUDIT.md)**: Executive C-suite presentation script, red flag kill-list, Prescriptive Digital Twin specifications, and phased agent execution roadmap.

@@ -20,7 +20,8 @@ React 19 + Vite 6 single-page application providing real-time equipment telemetr
 
 | Path | Responsibility |
 | :--- | :--- |
-| `src/pages/LandingPage.jsx` | Public overview + cold-start backend health probe (`checkServer`) |
+| `src/pages/LandingPage.jsx` | Public overview + cold-start backend health probe (`checkServer`) and benchmark summary |
+| `src/pages/GuidePage.jsx` | Public `/#guide` transparency page: what PMS is, Real vs. Simulated ledger, model failure-mode limits, pipeline walkthrough & live `/health` probe |
 | `src/pages/LoginPage.jsx` | JWT authentication (`POST /auth/login`) with role routing (`admin` vs. `employee`) |
 | `src/pages/DashboardPage.jsx` | Main operator cockpit combining telemetry scoring, fleet matrix, WS stream, RUL, drift, reports & history |
 | `src/pages/AdminPage.jsx` | RBAC user management, PostgreSQL report audit viewer, access logs & ops controls |

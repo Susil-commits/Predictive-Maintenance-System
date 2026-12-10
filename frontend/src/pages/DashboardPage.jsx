@@ -23,7 +23,7 @@ import {
   getFleetSummary, getAssetRul, getWorkOrders, simulateFleetStream,
   connectTelemetryStream, API_BASE_URL
 } from '../api';
-import { Sliders, Layers, LayoutGrid, Upload, Cpu } from 'lucide-react';
+import { Sliders, Layers, LayoutGrid, Upload, Cpu, BookOpen } from 'lucide-react';
 
 const DEFAULT_FORM_DATA = {
   temperature: 92.4,
@@ -44,7 +44,7 @@ const DEFAULT_CONTEXT_DATA = {
   vibration_crest_factor: 2.5,
 };
 
-export default function DashboardPage({ onLogout }) {
+export default function DashboardPage({ onLogout, onNavigateGuide }) {
   const session = getSession();
 
   const [formData, setFormData]     = useState(DEFAULT_FORM_DATA);
@@ -339,7 +339,7 @@ export default function DashboardPage({ onLogout }) {
             <div className="model-badge">
               <span>PMS Core [{modelInfo.version || 'v1'}]</span>
               <span style={{ color: 'var(--text-dim)' }}>·</span>
-              <span>Accuracy {(modelInfo.metrics.roc_auc * 100).toFixed(1)}%</span>
+              <span>ROC-AUC {Number(modelInfo.metrics.roc_auc).toFixed(3)}</span>
             </div>
           )}
           <div
@@ -357,6 +357,17 @@ export default function DashboardPage({ onLogout }) {
             <Radio size={12} style={{ opacity: 0.8 }} />
             <span>{isHealthy ? (wsStatus === 'connected' ? 'LIVE WS' : 'ONLINE') : 'CONNECTING'}</span>
           </div>
+          {onNavigateGuide && (
+            <button
+              type="button"
+              className="preset-btn"
+              onClick={onNavigateGuide}
+              style={{ padding: '6px 12px', gap: 6 }}
+              title="Open System Guide & Honesty Ledger"
+            >
+              <BookOpen size={13} /> Guide
+            </button>
+          )}
           <a
             href={`${API_BASE_URL}/docs`}
             target="_blank"

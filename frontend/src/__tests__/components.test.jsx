@@ -5,6 +5,16 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import TelemetryForm from '../components/TelemetryForm';
 import RULForecastCard from '../components/RULForecastCard';
 import FleetOverviewPanel from '../components/FleetOverviewPanel';
+import GuidePage from '../pages/GuidePage';
+
+vi.mock('../api', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    getHealth: vi.fn().mockResolvedValue({ status: 'healthy', database: 'connected', model_loaded: true, model_version: 'v18' }),
+    getModelInfo: vi.fn().mockResolvedValue({ version: 'v18', decision_threshold: 0.2849, metrics: { roc_auc: 0.9336, brier_score: 0.0263 } }),
+  };
+});
 
 const BASE_TELEMETRY = {
   temperature: 82.5,
@@ -130,5 +140,39 @@ describe('FleetOverviewPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Sync Fleet/i }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('GuidePage', () => {
+  it('renders transparent overview, switches honesty and model weakness tabs, and navigates cleanly', async () => {
+    const onBack = vi.fn();
+    const onNavigateAuth = vi.fn();
+
+    render(<GuidePage onBack={onBack} onNavigateAuth={onNavigateAuth} />);
+
+    expect(screen.getByText('What PMS Actually Is — Without Hype')).toBeInTheDocument();
+    expect(screen.getByText(/UCI AI4I 2020/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Real vs\. Simulated/i }));
+    expect(screen.getByText('Built & Verified in Code Today')).toBeInTheDocument();
+    expect(screen.getByText('Simulated or Integration-Scoped')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Model Honesty & Limits/i }));
+    expect(screen.getByText('0.9336')).toBeInTheDocument();
+    expect(screen.getByText('Tool Wear Failure')).toBeInTheDocument();
+    expect(screen.getByText('DATA-STARVED')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /How a Request Flows/i }));
+    fireEvent.click(screen.getByText('Multi-Runtime Inference Router'));
+    expect(screen.getByText('STAGE 03 DETAILS')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Live Probe & Code Map/i }));
+    expect(await screen.findByText(/decision_threshold: 0\.2849/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Home/i }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
+    expect(onNavigateAuth).toHaveBeenCalledTimes(1);
   });
 });
